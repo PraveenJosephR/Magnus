@@ -1,5 +1,7 @@
 
 import sys
+import os
+from collections import defaultdict
 
 from PySide6.QtWidgets import (
     QApplication,
@@ -16,12 +18,7 @@ from PySide6.QtWidgets import (
     QStyle,
 )
 
-from PySide6.QtCore import (
-    Qt,
-    QTimer,
-    QSize,
-    QFileInfo,
-)
+from PySide6.QtCore import Qt, QTimer, QSize, QFileInfo
 
 from comtypes import CoInitialize, CoUninitialize
 from pycaw.pycaw import AudioUtilities
@@ -30,63 +27,61 @@ from pycaw.api.audiopolicy import IAudioSessionControl2
 
 class AudioRow(QFrame):
 
-    def __init__(self, session, name, pid, key, exe_path):
+    def __init__(self, sessions, name, pid, exe_path):
+
         super().__init__()
 
-        self.session = session
-        self.key = key
-        self.pid = pid
+        self.sessions = sessions
         self.name = name
+        self.pid = pid
         self.exe_path = exe_path
 
         self.setObjectName("audioRow")
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setContentsMargins(4, 10, 4, 10)
         layout.setSpacing(7)
 
         # Application header
         header = QHBoxLayout()
+        header.setSpacing(10)
 
-        # Actual Windows application icon
-        self.app_icon = QToolButton()
-        self.app_icon.setFixedSize(38, 38)
-        self.app_icon.setIconSize(QSize(28, 28))
-        self.app_icon.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.app_icon.setToolTip("Click to mute / unmute")
+        # Application icon
+        self.app_icon = QLabel()
+        self.app_icon.setFixedSize(34, 34)
+        self.app_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.load_app_icon()
 
-        self.app_icon.clicked.connect(self.toggle_mute)
-
-        # Application name
+        # Application name (without .exe)
         self.name_label = QLabel(name)
         self.name_label.setObjectName("appName")
 
-        # Mute status
-        self.mute_status = QLabel("Unmuted")
-        self.mute_status.setObjectName("muteStatus")
+        # Mute button
+        self.mute_button = QToolButton()
+        self.mute_button.setFixedSize(34, 34)
+        self.mute_button.setIconSize(QSize(21, 21))
+        self.mute_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
 
-        self.pid_label = QLabel(f"PID: {pid}")
-        self.pid_label.setObjectName("pidLabel")
+        self.mute_button.clicked.connect(self.toggle_mute)
 
         header.addWidget(self.app_icon)
         header.addWidget(self.name_label)
-        header.addWidget(self.mute_status)
         header.addStretch()
-        header.addWidget(self.pid_label)
+        header.addWidget(self.mute_button)
 
         layout.addLayout(header)
 
-        # Volume controls
+        # Volume slider
         controls = QHBoxLayout()
 
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 100)
 
         self.volume_label = QLabel("100%")
-        self.volume_label.setMinimumWidth(45)
-
+        self.volume_label.setMinimumWidth(42)
         self.volume_label.setAlignment(
             Qt.AlignmentFlag.AlignRight |
             Qt.AlignmentFlag.AlignVCenter
@@ -99,36 +94,46 @@ class AudioRow(QFrame):
 
         self.slider.valueChanged.connect(self.change_volume)
 
-        self.update_session(session)
+        self.update_sessions(sessions)
 
     def load_app_icon(self):
 
         try:
             if self.exe_path:
+
                 provider = QFileIconProvider()
-                icon = provider.icon(QFileInfo(self.exe_path))
+
+                icon = provider.icon(
+                    QFileInfo(self.exe_path)
+                )
 
                 if not icon.isNull():
-                    self.app_icon.setIcon(icon)
+                    self.app_icon.setPixmap(
+                        icon.pixmap(QSize(30, 30))
+                    )
                     return
 
         except Exception:
             pass
 
-        # Fallback icon
         icon = QApplication.style().standardIcon(
             QStyle.StandardPixmap.SP_FileIcon
         )
 
-        self.app_icon.setIcon(icon)
+        self.app_icon.setPixmap(
+            icon.pixmap(QSize(30, 30))
+        )
 
-    def update_session(self, session):
+    def update_sessions(self, sessions):
 
-        self.session = session
+        self.sessions = sessions
 
         try:
-            # Update volume without interrupting slider movement
-            volume = session.SimpleAudioVolume.GetMasterVolume()
+            # Read volume from the first active session.
+            volume = (
+                sessions[0].SimpleAudioVolume.GetMasterVolume()
+            )
+
             percentage = round(volume * 100)
 
             if not self.slider.isSliderDown():
@@ -137,40 +142,47 @@ class AudioRow(QFrame):
                 self.slider.setValue(percentage)
                 self.slider.blockSignals(False)
 
-                self.volume_label.setText(f"{percentage}%")
-
-            # Update mute status
-            self.update_mute_status()
+                self.volume_label.setText(
+                    f"{percentage}%"
+                )
 
         except Exception:
             pass
 
-    def update_mute_status(self):
+        self.update_mute_icon()
+
+    def update_mute_icon(self):
 
         try:
-            muted = bool(
-                self.session.SimpleAudioVolume.GetMute()
-            )
+            mute_states = [
+                bool(session.SimpleAudioVolume.GetMute())
+                for session in self.sessions
+            ]
 
-            if muted:
-                self.mute_status.setText("Muted")
-                self.mute_status.setStyleSheet(
-                    "color: #ff6464; font-weight: bold;"
+            # Show muted icon only if every session is muted.
+            all_muted = bool(mute_states) and all(mute_states)
+
+            if all_muted:
+
+                icon = QApplication.style().standardIcon(
+                    QStyle.StandardPixmap.SP_MediaVolumeMuted
                 )
 
-                self.app_icon.setToolTip(
-                    f"{self.name} is muted. Click to unmute."
+                self.mute_button.setToolTip(
+                    f"Unmute {self.name}"
                 )
 
             else:
-                self.mute_status.setText("Unmuted")
-                self.mute_status.setStyleSheet(
-                    "color: #66d99a;"
+
+                icon = QApplication.style().standardIcon(
+                    QStyle.StandardPixmap.SP_MediaVolume
                 )
 
-                self.app_icon.setToolTip(
-                    f"{self.name} is unmuted. Click to mute."
+                self.mute_button.setToolTip(
+                    f"Mute {self.name}"
                 )
+
+            self.mute_button.setIcon(icon)
 
         except Exception:
             pass
@@ -178,13 +190,28 @@ class AudioRow(QFrame):
     def toggle_mute(self):
 
         try:
-            audio = self.session.SimpleAudioVolume
+            mute_states = [
+                bool(session.SimpleAudioVolume.GetMute())
+                for session in self.sessions
+            ]
 
-            current_state = bool(audio.GetMute())
+            # If all are muted, unmute all.
+            # Otherwise mute all.
+            should_mute = not (
+                bool(mute_states) and all(mute_states)
+            )
 
-            audio.SetMute(not current_state, None)
+            for session in self.sessions:
 
-            self.update_mute_status()
+                try:
+                    session.SimpleAudioVolume.SetMute(
+                        should_mute,
+                        None
+                    )
+                except Exception:
+                    pass
+
+            self.update_mute_icon()
 
         except Exception:
             pass
@@ -193,19 +220,23 @@ class AudioRow(QFrame):
 
         self.volume_label.setText(f"{value}%")
 
-        try:
-            safe_volume = max(
-                0.0,
-                min(1.0, value / 100.0)
-            )
+        safe_volume = max(
+            0.0,
+            min(1.0, value / 100.0)
+        )
 
-            self.session.SimpleAudioVolume.SetMasterVolume(
-                safe_volume,
-                None
-            )
+        # Apply the same volume to every session
+        # belonging to this application PID.
+        for session in self.sessions:
 
-        except Exception:
-            pass
+            try:
+                session.SimpleAudioVolume.SetMasterVolume(
+                    safe_volume,
+                    None
+                )
+
+            except Exception:
+                pass
 
 
 class Magnus(QWidget):
@@ -217,10 +248,11 @@ class Magnus(QWidget):
         self.rows = {}
 
         self.setWindowTitle("Magnus")
-        self.resize(450, 600)
+        self.resize(430, 580)
         self.setMinimumSize(350, 400)
 
         self.setStyleSheet("""
+
             QWidget {
                 background-color: #17191f;
                 color: #eeeeee;
@@ -228,50 +260,47 @@ class Magnus(QWidget):
                 font-size: 10pt;
             }
 
+            QLabel {
+                background: transparent;
+                border: none;
+            }
+
             QLabel#title {
-                font-size: 23px;
+                font-size: 25px;
                 font-weight: bold;
                 color: white;
             }
 
             QLabel#subtitle {
-                color: #999eaa;
+                color: #9299a8;
                 font-size: 10px;
             }
 
             QLabel#appName {
                 font-size: 12px;
                 font-weight: bold;
-            }
-
-            QLabel#pidLabel {
-                color: #858b98;
-                font-size: 9px;
-            }
-
-            QLabel#muteStatus {
-                font-size: 9px;
+                color: #f0f0f0;
             }
 
             QFrame#audioRow {
-                background-color: #232630;
-                border: 1px solid #333744;
-                border-radius: 9px;
+                background: transparent;
+                border: none;
+                border-bottom: 1px solid #343844;
             }
 
             QToolButton {
-                background-color: #303643;
+                background: transparent;
                 border: none;
                 border-radius: 7px;
             }
 
             QToolButton:hover {
-                background-color: #46516a;
+                background-color: #303643;
             }
 
             QSlider::groove:horizontal {
                 height: 5px;
-                background: #444956;
+                background: #393e49;
                 border-radius: 2px;
             }
 
@@ -289,25 +318,31 @@ class Magnus(QWidget):
             }
 
             QPushButton {
-                background-color: #303643;
+                background-color: #292e39;
+                color: white;
                 border: none;
-                border-radius: 6px;
+                border-radius: 7px;
                 padding: 9px;
             }
 
             QPushButton:hover {
-                background-color: #424c5e;
+                background-color: #394252;
             }
 
             QScrollArea {
+                background: transparent;
                 border: none;
             }
+
+            QScrollArea QWidget#qt_scrollarea_viewport {
+                background: transparent;
+            }
+
         """)
 
         main_layout = QVBoxLayout(self)
-
-        main_layout.setContentsMargins(16, 16, 16, 16)
-        main_layout.setSpacing(12)
+        main_layout.setContentsMargins(18, 16, 18, 16)
+        main_layout.setSpacing(10)
 
         # Header
         title = QLabel("MAGNUS")
@@ -333,7 +368,7 @@ class Magnus(QWidget):
         self.container = QWidget()
 
         self.list_layout = QVBoxLayout(self.container)
-        self.list_layout.setSpacing(9)
+        self.list_layout.setSpacing(2)
         self.list_layout.setContentsMargins(2, 2, 2, 2)
 
         self.list_layout.addStretch()
@@ -343,14 +378,13 @@ class Magnus(QWidget):
         main_layout.addWidget(self.scroll, 1)
 
         # Refresh button
-        refresh_button = QPushButton("Refresh Now")
+        refresh_button = QPushButton("Refresh")
         refresh_button.clicked.connect(self.refresh_sessions)
 
         main_layout.addWidget(refresh_button)
 
-        # Automatic detection every 1.5 seconds
+        # Automatic detection
         self.timer = QTimer(self)
-
         self.timer.timeout.connect(self.refresh_sessions)
         self.timer.start(1500)
 
@@ -359,37 +393,49 @@ class Magnus(QWidget):
     def get_session_info(self, session):
 
         try:
+            # Only show ACTIVE audio sessions.
+            # Windows: Active = 1, Inactive = 0, Expired = 2.
+            if int(session.State) != 1:
+                return None
+
             process = session.Process
 
             if process is None:
                 return None
 
             pid = process.pid
-            name = process.name()
+
+            if not pid:
+                return None
+
+            raw_name = process.name()
+
+            # Remove .exe from application names.
+            name = os.path.splitext(raw_name)[0]
 
             try:
                 exe_path = process.exe()
             except Exception:
                 exe_path = None
 
+            # Verify the audio session belongs to this PID.
             control2 = session._ctl.QueryInterface(
                 IAudioSessionControl2
             )
 
-            instance_id = (
-                control2.GetSessionInstanceIdentifier()
-            )
+            session_pid = control2.GetProcessId()
 
-            key = str(instance_id)
+            if session_pid != pid:
+                return None
 
-            return key, name, pid, exe_path
+            return pid, name, exe_path
 
         except Exception:
             return None
 
-    def remove_row(self, key):
+    def remove_row(self, pid):
 
-        row = self.rows.pop(key, None)
+        row = self.rows.pop(pid, None)
 
         if row is not None:
 
@@ -402,7 +448,9 @@ class Magnus(QWidget):
 
             sessions = AudioUtilities.GetAllSessions()
 
-            found = {}
+            # Group all active audio sessions by PID.
+            grouped = defaultdict(list)
+            app_info = {}
 
             for session in sessions:
 
@@ -411,41 +459,42 @@ class Magnus(QWidget):
                 if info is None:
                     continue
 
-                key, name, pid, exe_path = info
+                pid, name, exe_path = info
 
-                found[key] = (
-                    session,
+                grouped[pid].append(session)
+
+                app_info[pid] = (
                     name,
-                    pid,
                     exe_path
                 )
 
-            # Remove closed sessions
-            for key in list(self.rows.keys()):
+            # Remove applications with no active sessions.
+            for pid in list(self.rows.keys()):
 
-                if key not in found:
-                    self.remove_row(key)
+                if pid not in grouped:
+                    self.remove_row(pid)
 
-            # Add new sessions and update existing ones
-            for key, data in found.items():
+            # Create or update one row per PID.
+            for pid, app_sessions in grouped.items():
 
-                session, name, pid, exe_path = data
+                name, exe_path = app_info[pid]
 
-                if key in self.rows:
+                if pid in self.rows:
 
-                    self.rows[key].update_session(session)
+                    row = self.rows[pid]
+
+                    row.update_sessions(app_sessions)
 
                 else:
 
                     row = AudioRow(
-                        session,
+                        app_sessions,
                         name,
                         pid,
-                        key,
                         exe_path
                     )
 
-                    self.rows[key] = row
+                    self.rows[pid] = row
 
                     self.list_layout.insertWidget(
                         self.list_layout.count() - 1,
@@ -457,13 +506,13 @@ class Magnus(QWidget):
             if count == 0:
 
                 self.status.setText(
-                    "Waiting for applications to play audio..."
+                    "Waiting for active audio applications..."
                 )
 
             else:
 
                 self.status.setText(
-                    f"{count} active audio session(s)"
+                    f"{count} applications with active audio"
                 )
 
         except Exception as error:
@@ -476,12 +525,11 @@ class Magnus(QWidget):
 if __name__ == "__main__":
 
     if sys.platform != "win32":
-        raise SystemExit("Magnus requires Windows 11.")
+        raise SystemExit("Magnus requires Windows.")
 
     CoInitialize()
 
     app = QApplication(sys.argv)
-
     app.setApplicationName("Magnus")
 
     window = Magnus()
