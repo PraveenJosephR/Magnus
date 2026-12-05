@@ -1,0 +1,10 @@
+
+# Virtual environments
+venv/
+.venv/
+
+# Distribution
+dist/
+
+# Build
+build/

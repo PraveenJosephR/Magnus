@@ -19,10 +19,15 @@ from PySide6.QtWidgets import (
 )
 
 from PySide6.QtCore import Qt, QTimer, QSize, QFileInfo
-
+from PySide6.QtGui import QIcon
 from comtypes import CoInitialize, CoUninitialize
 from pycaw.pycaw import AudioUtilities
 from pycaw.api.audiopolicy import IAudioSessionControl2
+
+def resource_path(filename):
+    if hasattr(sys, "_MEIPASS"):
+        return os.path.join(sys._MEIPASS, filename)
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
 
 
 class AudioRow(QFrame):
@@ -30,7 +35,7 @@ class AudioRow(QFrame):
     def __init__(self, sessions, name, pid, exe_path):
 
         super().__init__()
-
+        self.setWindowIcon(QIcon(resource_path("Magnus.ico")))
         self.sessions = sessions
         self.name = name
         self.pid = pid
@@ -47,9 +52,15 @@ class AudioRow(QFrame):
         header.setSpacing(10)
 
         # Application icon
-        self.app_icon = QLabel()
-        self.app_icon.setFixedSize(34, 34)
-        self.app_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.app_icon = QToolButton()
+        self.app_icon.setFixedSize(38, 38)
+        self.app_icon.setIconSize(QSize(30, 30))
+        self.app_icon.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.app_icon.setToolTip("Click to mute / unmute")
+
+        self.load_app_icon()
+
+        self.app_icon.clicked.connect(self.toggle_mute)
 
         self.load_app_icon()
 
@@ -57,20 +68,10 @@ class AudioRow(QFrame):
         self.name_label = QLabel(name)
         self.name_label.setObjectName("appName")
 
-        # Mute button
-        self.mute_button = QToolButton()
-        self.mute_button.setFixedSize(34, 34)
-        self.mute_button.setIconSize(QSize(21, 21))
-        self.mute_button.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
-
-        self.mute_button.clicked.connect(self.toggle_mute)
 
         header.addWidget(self.app_icon)
         header.addWidget(self.name_label)
         header.addStretch()
-        header.addWidget(self.mute_button)
 
         layout.addLayout(header)
 
@@ -108,9 +109,7 @@ class AudioRow(QFrame):
                 )
 
                 if not icon.isNull():
-                    self.app_icon.setPixmap(
-                        icon.pixmap(QSize(30, 30))
-                    )
+                    self.app_icon.setIcon(icon)
                     return
 
         except Exception:
@@ -120,9 +119,7 @@ class AudioRow(QFrame):
             QStyle.StandardPixmap.SP_FileIcon
         )
 
-        self.app_icon.setPixmap(
-            icon.pixmap(QSize(30, 30))
-        )
+        self.app_icon.setIcon(icon)
 
     def update_sessions(self, sessions):
 
@@ -159,34 +156,28 @@ class AudioRow(QFrame):
                 for session in self.sessions
             ]
 
-            # Show muted icon only if every session is muted.
             all_muted = bool(mute_states) and all(mute_states)
 
             if all_muted:
 
-                icon = QApplication.style().standardIcon(
-                    QStyle.StandardPixmap.SP_MediaVolumeMuted
-                )
 
-                self.mute_button.setToolTip(
-                    f"Unmute {self.name}"
+                mute_icon = QIcon(resource_path("mute_white.svg"))
+                self.app_icon.setIcon(mute_icon)
+                self.app_icon.setToolTip(
+                    f"{self.name} is muted. Click to unmute."
                 )
 
             else:
 
-                icon = QApplication.style().standardIcon(
-                    QStyle.StandardPixmap.SP_MediaVolume
-                )
+                # Restore the original application icon.
+                self.load_app_icon()
 
-                self.mute_button.setToolTip(
-                    f"Mute {self.name}"
+                self.app_icon.setToolTip(
+                    f"Click to mute {self.name}"
                 )
-
-            self.mute_button.setIcon(icon)
 
         except Exception:
             pass
-
     def toggle_mute(self):
 
         try:
@@ -248,8 +239,9 @@ class Magnus(QWidget):
         self.rows = {}
 
         self.setWindowTitle("Magnus")
-        self.resize(430, 580)
-        self.setMinimumSize(350, 400)
+        
+        self.resize(430, 350)
+        self.setMinimumSize(350, 260)
 
         self.setStyleSheet("""
 
@@ -348,13 +340,7 @@ class Magnus(QWidget):
         title = QLabel("MAGNUS")
         title.setObjectName("title")
 
-        subtitle = QLabel(
-            "Individual application volume control"
-        )
-        subtitle.setObjectName("subtitle")
-
         main_layout.addWidget(title)
-        main_layout.addWidget(subtitle)
 
         self.status = QLabel("Scanning audio sessions...")
         self.status.setObjectName("subtitle")
@@ -378,10 +364,10 @@ class Magnus(QWidget):
         main_layout.addWidget(self.scroll, 1)
 
         # Refresh button
-        refresh_button = QPushButton("Refresh")
-        refresh_button.clicked.connect(self.refresh_sessions)
+        # refresh_button = QPushButton("Refresh")
+        # refresh_button.clicked.connect(self.refresh_sessions)
 
-        main_layout.addWidget(refresh_button)
+        # main_layout.addWidget(refresh_button)
 
         # Automatic detection
         self.timer = QTimer(self)
@@ -540,3 +526,6 @@ if __name__ == "__main__":
     CoUninitialize()
 
     sys.exit(exit_code)
+
+
+# pyinstaller --noconfirm --clean --onefile --windowed --name Magnus --icon=Magnus.ico --add-data "Magnus.ico;." --add-data "mute_white.svg;." --collect-all pycaw --collect-all comtypes --collect-all PySide6 main.py
