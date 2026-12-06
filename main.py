@@ -25,9 +25,13 @@ from pycaw.pycaw import AudioUtilities
 from pycaw.api.audiopolicy import IAudioSessionControl2
 
 def resource_path(filename):
-    if hasattr(sys, "_MEIPASS"):
-        return os.path.join(sys._MEIPASS, filename)
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
+    """Find bundled resources in both Python and PyInstaller."""
+    if getattr(sys, "frozen", False):
+        base_path = sys._MEIPASS
+    else:
+        base_path = os.path.dirname(os.path.abspath(__file__))
+
+    return os.path.join(base_path, filename)
 
 
 class AudioRow(QFrame):
@@ -35,7 +39,7 @@ class AudioRow(QFrame):
     def __init__(self, sessions, name, pid, exe_path):
 
         super().__init__()
-        self.setWindowIcon(QIcon(resource_path("Magnus.ico")))
+        
         self.sessions = sessions
         self.name = name
         self.pid = pid
@@ -516,6 +520,7 @@ if __name__ == "__main__":
     CoInitialize()
 
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(resource_path("Magnus.ico")))
     app.setApplicationName("Magnus")
 
     window = Magnus()
